@@ -4,14 +4,19 @@ import typing
 from ..core.client_wrapper import SyncClientWrapper
 from .types.import_number_telephony_request_direction import ImportNumberTelephonyRequestDirection
 from ..core.request_options import RequestOptions
-from .types.import_number_telephony_response import ImportNumberTelephonyResponse
+from ..types.phone_number_envelope import PhoneNumberEnvelope
 from ..core.pydantic_utilities import parse_obj_as
+from ..errors.bad_request_error import BadRequestError
 from ..errors.unauthorized_error import UnauthorizedError
+from ..types.unauthorized_error_body import UnauthorizedErrorBody
+from ..errors.not_found_error import NotFoundError
 from ..errors.conflict_error import ConflictError
+from ..errors.too_many_requests_error import TooManyRequestsError
 from json.decoder import JSONDecodeError
 from ..core.api_error import ApiError
+from ..types.phone_number_list_envelope import PhoneNumberListEnvelope
 from ..core.jsonable_encoder import jsonable_encoder
-from ..errors.not_found_error import NotFoundError
+from ..types.phone_number_deleted_envelope import PhoneNumberDeletedEnvelope
 from ..core.client_wrapper import AsyncClientWrapper
 
 # this is used as the default value for optional parameters
@@ -27,9 +32,9 @@ class TelephonyClient:
         *,
         phone_number: str,
         termination_uri: str,
+        sip_auth_username: str,
+        sip_auth_password: str,
         direction: typing.Optional[ImportNumberTelephonyRequestDirection] = OMIT,
-        sip_auth_username: typing.Optional[str] = OMIT,
-        sip_auth_password: typing.Optional[str] = OMIT,
         inbound_agent_id: typing.Optional[str] = OMIT,
         outbound_agent_id: typing.Optional[str] = OMIT,
         inbound_agent_version: typing.Optional[int] = OMIT,
@@ -37,7 +42,7 @@ class TelephonyClient:
         nickname: typing.Optional[str] = OMIT,
         inbound_webhook_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> ImportNumberTelephonyResponse:
+    ) -> PhoneNumberEnvelope:
         """
         Import a phone number from custom telephony and bind agents
 
@@ -49,14 +54,14 @@ class TelephonyClient:
         termination_uri : str
             SIP trunk termination URI
 
-        direction : typing.Optional[ImportNumberTelephonyRequestDirection]
-            Which direction(s) to configure - inbound only, outbound only, or both. Defaults to both if not specified.
-
-        sip_auth_username : typing.Optional[str]
+        sip_auth_username : str
             SIP authentication username (required)
 
-        sip_auth_password : typing.Optional[str]
+        sip_auth_password : str
             SIP authentication password (required)
+
+        direction : typing.Optional[ImportNumberTelephonyRequestDirection]
+            Which direction(s) to configure - inbound only, outbound only, or both. Defaults to both if not specified.
 
         inbound_agent_id : typing.Optional[str]
             Agent ID for inbound calls
@@ -81,37 +86,38 @@ class TelephonyClient:
 
         Returns
         -------
-        ImportNumberTelephonyResponse
-            Phone number imported successfully
+        PhoneNumberEnvelope
+            Phone number imported; SIP trunks were created and the credentials were checked (`authState`).
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.telephony.import_number(
             phone_number="+14157774444",
-            termination_uri="sip.uk.didlogic.net",
+            termination_uri="northwind.pstn.twilio.com",
+            sip_auth_username="93329",
+            sip_auth_password="@@DidlogicSip00@@",
         )
         """
         _response = self._client_wrapper.httpx_client.request(
-            "v1/telephony/import",
+            "v1/phone-numbers/import",
             method="POST",
             json={
-                "phone_number": phone_number,
-                "termination_uri": termination_uri,
+                "phoneNumber": phone_number,
+                "terminationUri": termination_uri,
                 "direction": direction,
-                "sip_auth_username": sip_auth_username,
-                "sip_auth_password": sip_auth_password,
-                "inbound_agent_id": inbound_agent_id,
-                "outbound_agent_id": outbound_agent_id,
-                "inbound_agent_version": inbound_agent_version,
-                "outbound_agent_version": outbound_agent_version,
+                "sipAuthUsername": sip_auth_username,
+                "sipAuthPassword": sip_auth_password,
+                "inboundAgentId": inbound_agent_id,
+                "outboundAgentId": outbound_agent_id,
+                "inboundAgentVersion": inbound_agent_version,
+                "outboundAgentVersion": outbound_agent_version,
                 "nickname": nickname,
-                "inbound_webhook_url": inbound_webhook_url,
+                "inboundWebhookUrl": inbound_webhook_url,
             },
             request_options=request_options,
             omit=OMIT,
@@ -119,14 +125,34 @@ class TelephonyClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ImportNumberTelephonyResponse,
+                    PhoneNumberEnvelope,
                     parse_obj_as(
-                        type_=ImportNumberTelephonyResponse,  # type: ignore
+                        type_=PhoneNumberEnvelope,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -145,52 +171,70 @@ class TelephonyClient:
                         ),
                     )
                 )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def list_numbers(
-        self, *, limit: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
-    ) -> None:
+    def list_numbers(self, *, request_options: typing.Optional[RequestOptions] = None) -> PhoneNumberListEnvelope:
         """
         Retrieve a list of all phone numbers configured for SIP trunking within your organization, including their bound agents and current authentication state.
 
         Parameters
         ----------
-        limit : typing.Optional[int]
-            Number of phone numbers to return per page.
-
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        PhoneNumberListEnvelope
+            A collection of phone numbers retrieved successfully.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.telephony.list_numbers()
         """
         _response = self._client_wrapper.httpx_client.request(
-            "v1/telephony/numbers",
+            "v1/phone-numbers",
             method="GET",
-            params={
-                "limit": limit,
-            },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    PhoneNumberListEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberListEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -204,44 +248,60 @@ class TelephonyClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def get_number(self, phone_number: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    def get_number(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> PhoneNumberEnvelope:
         """
         Retrieve details for a specific phone number
 
         Parameters
         ----------
-        phone_number : str
-            Phone number in E.164 format
+        id : str
+            Phone number record UUID
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        PhoneNumberEnvelope
+            Phone number details retrieved successfully
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.telephony.get_number(
-            phone_number="+14157774444",
+            id="id",
         )
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"v1/telephony/numbers/{jsonable_encoder(phone_number)}",
+            f"v1/phone-numbers/{jsonable_encoder(id)}",
             method="GET",
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    PhoneNumberEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -250,8 +310,8 @@ class TelephonyClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -265,44 +325,62 @@ class TelephonyClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def delete_number(self, phone_number: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    def delete_number(
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PhoneNumberDeletedEnvelope:
         """
         Remove a phone number from the system
 
         Parameters
         ----------
-        phone_number : str
-            Phone number in E.164 format
+        id : str
+            Phone number record UUID
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        PhoneNumberDeletedEnvelope
+            Phone number and its SIP trunks deleted.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.telephony.delete_number(
-            phone_number="+14157774444",
+            id="id",
         )
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"v1/telephony/numbers/{jsonable_encoder(phone_number)}",
+            f"v1/phone-numbers/{jsonable_encoder(id)}",
             method="DELETE",
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    PhoneNumberDeletedEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberDeletedEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -311,8 +389,8 @@ class TelephonyClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -328,7 +406,7 @@ class TelephonyClient:
 
     def update_number(
         self,
-        phone_number: str,
+        id: str,
         *,
         inbound_agent_id: typing.Optional[str] = OMIT,
         outbound_agent_id: typing.Optional[str] = OMIT,
@@ -337,14 +415,14 @@ class TelephonyClient:
         nickname: typing.Optional[str] = OMIT,
         inbound_webhook_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> None:
+    ) -> PhoneNumberEnvelope:
         """
         Update agent bindings and configuration for a phone number
 
         Parameters
         ----------
-        phone_number : str
-            Phone number in E.164 format
+        id : str
+            Phone number record UUID
 
         inbound_agent_id : typing.Optional[str]
 
@@ -363,39 +441,45 @@ class TelephonyClient:
 
         Returns
         -------
-        None
+        PhoneNumberEnvelope
+            Phone number updated successfully
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.telephony.update_number(
-            phone_number="+14157774444",
+            id="id",
         )
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"v1/telephony/numbers/{jsonable_encoder(phone_number)}",
+            f"v1/phone-numbers/{jsonable_encoder(id)}",
             method="PATCH",
             json={
-                "inbound_agent_id": inbound_agent_id,
-                "outbound_agent_id": outbound_agent_id,
-                "inbound_agent_version": inbound_agent_version,
-                "outbound_agent_version": outbound_agent_version,
+                "inboundAgentId": inbound_agent_id,
+                "outboundAgentId": outbound_agent_id,
+                "inboundAgentVersion": inbound_agent_version,
+                "outboundAgentVersion": outbound_agent_version,
                 "nickname": nickname,
-                "inbound_webhook_url": inbound_webhook_url,
+                "inboundWebhookUrl": inbound_webhook_url,
             },
             request_options=request_options,
             omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
-            if _response.status_code == 401:
-                raise UnauthorizedError(
+                return typing.cast(
+                    PhoneNumberEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 400:
+                raise BadRequestError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -404,8 +488,28 @@ class TelephonyClient:
                         ),
                     )
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -429,9 +533,9 @@ class AsyncTelephonyClient:
         *,
         phone_number: str,
         termination_uri: str,
+        sip_auth_username: str,
+        sip_auth_password: str,
         direction: typing.Optional[ImportNumberTelephonyRequestDirection] = OMIT,
-        sip_auth_username: typing.Optional[str] = OMIT,
-        sip_auth_password: typing.Optional[str] = OMIT,
         inbound_agent_id: typing.Optional[str] = OMIT,
         outbound_agent_id: typing.Optional[str] = OMIT,
         inbound_agent_version: typing.Optional[int] = OMIT,
@@ -439,7 +543,7 @@ class AsyncTelephonyClient:
         nickname: typing.Optional[str] = OMIT,
         inbound_webhook_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> ImportNumberTelephonyResponse:
+    ) -> PhoneNumberEnvelope:
         """
         Import a phone number from custom telephony and bind agents
 
@@ -451,14 +555,14 @@ class AsyncTelephonyClient:
         termination_uri : str
             SIP trunk termination URI
 
-        direction : typing.Optional[ImportNumberTelephonyRequestDirection]
-            Which direction(s) to configure - inbound only, outbound only, or both. Defaults to both if not specified.
-
-        sip_auth_username : typing.Optional[str]
+        sip_auth_username : str
             SIP authentication username (required)
 
-        sip_auth_password : typing.Optional[str]
+        sip_auth_password : str
             SIP authentication password (required)
+
+        direction : typing.Optional[ImportNumberTelephonyRequestDirection]
+            Which direction(s) to configure - inbound only, outbound only, or both. Defaults to both if not specified.
 
         inbound_agent_id : typing.Optional[str]
             Agent ID for inbound calls
@@ -483,8 +587,8 @@ class AsyncTelephonyClient:
 
         Returns
         -------
-        ImportNumberTelephonyResponse
-            Phone number imported successfully
+        PhoneNumberEnvelope
+            Phone number imported; SIP trunks were created and the credentials were checked (`authState`).
 
         Examples
         --------
@@ -493,7 +597,6 @@ class AsyncTelephonyClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -501,27 +604,29 @@ class AsyncTelephonyClient:
         async def main() -> None:
             await client.telephony.import_number(
                 phone_number="+14157774444",
-                termination_uri="sip.uk.didlogic.net",
+                termination_uri="northwind.pstn.twilio.com",
+                sip_auth_username="93329",
+                sip_auth_password="@@DidlogicSip00@@",
             )
 
 
         asyncio.run(main())
         """
         _response = await self._client_wrapper.httpx_client.request(
-            "v1/telephony/import",
+            "v1/phone-numbers/import",
             method="POST",
             json={
-                "phone_number": phone_number,
-                "termination_uri": termination_uri,
+                "phoneNumber": phone_number,
+                "terminationUri": termination_uri,
                 "direction": direction,
-                "sip_auth_username": sip_auth_username,
-                "sip_auth_password": sip_auth_password,
-                "inbound_agent_id": inbound_agent_id,
-                "outbound_agent_id": outbound_agent_id,
-                "inbound_agent_version": inbound_agent_version,
-                "outbound_agent_version": outbound_agent_version,
+                "sipAuthUsername": sip_auth_username,
+                "sipAuthPassword": sip_auth_password,
+                "inboundAgentId": inbound_agent_id,
+                "outboundAgentId": outbound_agent_id,
+                "inboundAgentVersion": inbound_agent_version,
+                "outboundAgentVersion": outbound_agent_version,
                 "nickname": nickname,
-                "inbound_webhook_url": inbound_webhook_url,
+                "inboundWebhookUrl": inbound_webhook_url,
             },
             request_options=request_options,
             omit=OMIT,
@@ -529,14 +634,34 @@ class AsyncTelephonyClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ImportNumberTelephonyResponse,
+                    PhoneNumberEnvelope,
                     parse_obj_as(
-                        type_=ImportNumberTelephonyResponse,  # type: ignore
+                        type_=PhoneNumberEnvelope,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -555,28 +680,34 @@ class AsyncTelephonyClient:
                         ),
                     )
                 )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def list_numbers(
-        self, *, limit: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
-    ) -> None:
+    async def list_numbers(self, *, request_options: typing.Optional[RequestOptions] = None) -> PhoneNumberListEnvelope:
         """
         Retrieve a list of all phone numbers configured for SIP trunking within your organization, including their bound agents and current authentication state.
 
         Parameters
         ----------
-        limit : typing.Optional[int]
-            Number of phone numbers to return per page.
-
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        PhoneNumberListEnvelope
+            A collection of phone numbers retrieved successfully.
 
         Examples
         --------
@@ -585,7 +716,6 @@ class AsyncTelephonyClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -597,18 +727,31 @@ class AsyncTelephonyClient:
         asyncio.run(main())
         """
         _response = await self._client_wrapper.httpx_client.request(
-            "v1/telephony/numbers",
+            "v1/phone-numbers",
             method="GET",
-            params={
-                "limit": limit,
-            },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    PhoneNumberListEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberListEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -622,21 +765,24 @@ class AsyncTelephonyClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def get_number(self, phone_number: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    async def get_number(
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PhoneNumberEnvelope:
         """
         Retrieve details for a specific phone number
 
         Parameters
         ----------
-        phone_number : str
-            Phone number in E.164 format
+        id : str
+            Phone number record UUID
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        PhoneNumberEnvelope
+            Phone number details retrieved successfully
 
         Examples
         --------
@@ -645,29 +791,44 @@ class AsyncTelephonyClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
 
         async def main() -> None:
             await client.telephony.get_number(
-                phone_number="+14157774444",
+                id="id",
             )
 
 
         asyncio.run(main())
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"v1/telephony/numbers/{jsonable_encoder(phone_number)}",
+            f"v1/phone-numbers/{jsonable_encoder(id)}",
             method="GET",
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    PhoneNumberEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -676,8 +837,8 @@ class AsyncTelephonyClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -692,22 +853,23 @@ class AsyncTelephonyClient:
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
     async def delete_number(
-        self, phone_number: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> None:
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PhoneNumberDeletedEnvelope:
         """
         Remove a phone number from the system
 
         Parameters
         ----------
-        phone_number : str
-            Phone number in E.164 format
+        id : str
+            Phone number record UUID
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        PhoneNumberDeletedEnvelope
+            Phone number and its SIP trunks deleted.
 
         Examples
         --------
@@ -716,29 +878,44 @@ class AsyncTelephonyClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
 
         async def main() -> None:
             await client.telephony.delete_number(
-                phone_number="+14157774444",
+                id="id",
             )
 
 
         asyncio.run(main())
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"v1/telephony/numbers/{jsonable_encoder(phone_number)}",
+            f"v1/phone-numbers/{jsonable_encoder(id)}",
             method="DELETE",
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    PhoneNumberDeletedEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberDeletedEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -747,8 +924,8 @@ class AsyncTelephonyClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -764,7 +941,7 @@ class AsyncTelephonyClient:
 
     async def update_number(
         self,
-        phone_number: str,
+        id: str,
         *,
         inbound_agent_id: typing.Optional[str] = OMIT,
         outbound_agent_id: typing.Optional[str] = OMIT,
@@ -773,14 +950,14 @@ class AsyncTelephonyClient:
         nickname: typing.Optional[str] = OMIT,
         inbound_webhook_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> None:
+    ) -> PhoneNumberEnvelope:
         """
         Update agent bindings and configuration for a phone number
 
         Parameters
         ----------
-        phone_number : str
-            Phone number in E.164 format
+        id : str
+            Phone number record UUID
 
         inbound_agent_id : typing.Optional[str]
 
@@ -799,7 +976,8 @@ class AsyncTelephonyClient:
 
         Returns
         -------
-        None
+        PhoneNumberEnvelope
+            Phone number updated successfully
 
         Examples
         --------
@@ -808,38 +986,43 @@ class AsyncTelephonyClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
 
         async def main() -> None:
             await client.telephony.update_number(
-                phone_number="+14157774444",
+                id="id",
             )
 
 
         asyncio.run(main())
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"v1/telephony/numbers/{jsonable_encoder(phone_number)}",
+            f"v1/phone-numbers/{jsonable_encoder(id)}",
             method="PATCH",
             json={
-                "inbound_agent_id": inbound_agent_id,
-                "outbound_agent_id": outbound_agent_id,
-                "inbound_agent_version": inbound_agent_version,
-                "outbound_agent_version": outbound_agent_version,
+                "inboundAgentId": inbound_agent_id,
+                "outboundAgentId": outbound_agent_id,
+                "inboundAgentVersion": inbound_agent_version,
+                "outboundAgentVersion": outbound_agent_version,
                 "nickname": nickname,
-                "inbound_webhook_url": inbound_webhook_url,
+                "inboundWebhookUrl": inbound_webhook_url,
             },
             request_options=request_options,
             omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
-            if _response.status_code == 401:
-                raise UnauthorizedError(
+                return typing.cast(
+                    PhoneNumberEnvelope,
+                    parse_obj_as(
+                        type_=PhoneNumberEnvelope,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 400:
+                raise BadRequestError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -848,8 +1031,28 @@ class AsyncTelephonyClient:
                         ),
                     )
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(

@@ -3,5 +3,5 @@
 import typing
 
 ListCallsRequestStatus = typing.Union[
-    typing.Literal["queued", "ringing", "in-progress", "completed", "failed", "busy", "no-answer"], typing.Any
+    typing.Literal["pending", "initiated", "active", "completed", "failed", "not_connected", "error"], typing.Any
 ]

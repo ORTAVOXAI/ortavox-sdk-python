@@ -10,35 +10,49 @@ from ...core.pydantic_utilities import IS_PYDANTIC_V2
 
 class InitiateWebCallCallsRequestMetadata(UniversalBaseModel):
     """
-    Optional metadata for the call
+    Overrides of the agent for this call only. Omitted keys keep the agent's values; the agent itself is not changed.
     """
 
     assistant_name: typing_extensions.Annotated[typing.Optional[str], FieldMetadata(alias="assistantName")] = (
         pydantic.Field(default=None)
     )
     """
-    Custom name for the assistant
+    Assistant name for this call.
     """
 
     system_prompt: typing_extensions.Annotated[typing.Optional[str], FieldMetadata(alias="systemPrompt")] = (
         pydantic.Field(default=None)
     )
     """
-    Custom system prompt
+    System prompt for this call. Dynamic variables are substituted.
     """
 
     start_message: typing_extensions.Annotated[typing.Optional[str], FieldMetadata(alias="startMessage")] = (
         pydantic.Field(default=None)
     )
     """
-    Initial message from the agent
+    First message the agent speaks.
     """
 
     background_sound: typing_extensions.Annotated[typing.Optional[str], FieldMetadata(alias="backgroundSound")] = (
         pydantic.Field(default=None)
     )
     """
-    Background sound URL
+    Background sound code from GET /v1/background-noise.
+    """
+
+    background_sound_volume: typing_extensions.Annotated[
+        typing.Optional[float], FieldMetadata(alias="backgroundSoundVolume")
+    ] = pydantic.Field(default=None)
+    """
+    Background sound volume.
+    """
+
+    max_call_duration: typing_extensions.Annotated[typing.Optional[float], FieldMetadata(alias="maxCallDuration")] = (
+        pydantic.Field(default=None)
+    )
+    """
+    Maximum call length in seconds.
     """
 
     if IS_PYDANTIC_V2:

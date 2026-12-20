@@ -5,12 +5,22 @@ from .environment import OrtaVoxEnvironment
 import httpx
 from .core.client_wrapper import SyncClientWrapper
 from .agents.client import AgentsClient
+from .analytics.client import AnalyticsClient
+from .avatars.client import AvatarsClient
 from .calls.client import CallsClient
+from .campaigns.client import CampaignsClient
+from .knowledge_base.client import KnowledgeBaseClient
+from .teams.client import TeamsClient
 from .telephony.client import TelephonyClient
 from .tools.client import ToolsClient
 from .core.client_wrapper import AsyncClientWrapper
 from .agents.client import AsyncAgentsClient
+from .analytics.client import AsyncAnalyticsClient
+from .avatars.client import AsyncAvatarsClient
 from .calls.client import AsyncCallsClient
+from .campaigns.client import AsyncCampaignsClient
+from .knowledge_base.client import AsyncKnowledgeBaseClient
+from .teams.client import AsyncTeamsClient
 from .telephony.client import AsyncTelephonyClient
 from .tools.client import AsyncToolsClient
 
@@ -29,11 +39,10 @@ class OrtaVox:
 
 
 
-        Defaults to OrtaVoxEnvironment.DEFAULT
+        Defaults to OrtaVoxEnvironment.PRODUCTION
 
 
 
-    api_key : str
     token : typing.Union[str, typing.Callable[[], str]]
     timeout : typing.Optional[float]
         The timeout to be used, in seconds, for requests. By default the timeout is 60 seconds, unless a custom httpx client is used, in which case this default is not enforced.
@@ -49,7 +58,6 @@ class OrtaVox:
     from ortavox import OrtaVox
 
     client = OrtaVox(
-        api_key="YOUR_API_KEY",
         token="YOUR_TOKEN",
     )
     """
@@ -58,8 +66,7 @@ class OrtaVox:
         self,
         *,
         base_url: typing.Optional[str] = None,
-        environment: OrtaVoxEnvironment = OrtaVoxEnvironment.DEFAULT,
-        api_key: str,
+        environment: OrtaVoxEnvironment = OrtaVoxEnvironment.PRODUCTION,
         token: typing.Union[str, typing.Callable[[], str]],
         timeout: typing.Optional[float] = None,
         follow_redirects: typing.Optional[bool] = True,
@@ -68,7 +75,6 @@ class OrtaVox:
         _defaulted_timeout = timeout if timeout is not None else 60 if httpx_client is None else None
         self._client_wrapper = SyncClientWrapper(
             base_url=_get_base_url(base_url=base_url, environment=environment),
-            api_key=api_key,
             token=token,
             httpx_client=httpx_client
             if httpx_client is not None
@@ -78,7 +84,12 @@ class OrtaVox:
             timeout=_defaulted_timeout,
         )
         self.agents = AgentsClient(client_wrapper=self._client_wrapper)
+        self.analytics = AnalyticsClient(client_wrapper=self._client_wrapper)
+        self.avatars = AvatarsClient(client_wrapper=self._client_wrapper)
         self.calls = CallsClient(client_wrapper=self._client_wrapper)
+        self.campaigns = CampaignsClient(client_wrapper=self._client_wrapper)
+        self.knowledge_base = KnowledgeBaseClient(client_wrapper=self._client_wrapper)
+        self.teams = TeamsClient(client_wrapper=self._client_wrapper)
         self.telephony = TelephonyClient(client_wrapper=self._client_wrapper)
         self.tools = ToolsClient(client_wrapper=self._client_wrapper)
 
@@ -97,11 +108,10 @@ class AsyncOrtaVox:
 
 
 
-        Defaults to OrtaVoxEnvironment.DEFAULT
+        Defaults to OrtaVoxEnvironment.PRODUCTION
 
 
 
-    api_key : str
     token : typing.Union[str, typing.Callable[[], str]]
     timeout : typing.Optional[float]
         The timeout to be used, in seconds, for requests. By default the timeout is 60 seconds, unless a custom httpx client is used, in which case this default is not enforced.
@@ -117,7 +127,6 @@ class AsyncOrtaVox:
     from ortavox import AsyncOrtaVox
 
     client = AsyncOrtaVox(
-        api_key="YOUR_API_KEY",
         token="YOUR_TOKEN",
     )
     """
@@ -126,8 +135,7 @@ class AsyncOrtaVox:
         self,
         *,
         base_url: typing.Optional[str] = None,
-        environment: OrtaVoxEnvironment = OrtaVoxEnvironment.DEFAULT,
-        api_key: str,
+        environment: OrtaVoxEnvironment = OrtaVoxEnvironment.PRODUCTION,
         token: typing.Union[str, typing.Callable[[], str]],
         timeout: typing.Optional[float] = None,
         follow_redirects: typing.Optional[bool] = True,
@@ -136,7 +144,6 @@ class AsyncOrtaVox:
         _defaulted_timeout = timeout if timeout is not None else 60 if httpx_client is None else None
         self._client_wrapper = AsyncClientWrapper(
             base_url=_get_base_url(base_url=base_url, environment=environment),
-            api_key=api_key,
             token=token,
             httpx_client=httpx_client
             if httpx_client is not None
@@ -146,7 +153,12 @@ class AsyncOrtaVox:
             timeout=_defaulted_timeout,
         )
         self.agents = AsyncAgentsClient(client_wrapper=self._client_wrapper)
+        self.analytics = AsyncAnalyticsClient(client_wrapper=self._client_wrapper)
+        self.avatars = AsyncAvatarsClient(client_wrapper=self._client_wrapper)
         self.calls = AsyncCallsClient(client_wrapper=self._client_wrapper)
+        self.campaigns = AsyncCampaignsClient(client_wrapper=self._client_wrapper)
+        self.knowledge_base = AsyncKnowledgeBaseClient(client_wrapper=self._client_wrapper)
+        self.teams = AsyncTeamsClient(client_wrapper=self._client_wrapper)
         self.telephony = AsyncTelephonyClient(client_wrapper=self._client_wrapper)
         self.tools = AsyncToolsClient(client_wrapper=self._client_wrapper)
 

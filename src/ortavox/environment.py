@@ -4,4 +4,4 @@ import enum
 
 
 class OrtaVoxEnvironment(enum.Enum):
-    DEFAULT = "https://api.ortavox.ai"
+    PRODUCTION = "https://api.ortavox.ai"

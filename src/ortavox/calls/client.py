@@ -2,18 +2,27 @@
 
 import typing
 from ..core.client_wrapper import SyncClientWrapper
+from .types.initiate_web_call_calls_request_mode import InitiateWebCallCallsRequestMode
+from .types.initiate_web_call_calls_request_avatar import InitiateWebCallCallsRequestAvatar
 from .types.initiate_web_call_calls_request_metadata import InitiateWebCallCallsRequestMetadata
 from ..core.request_options import RequestOptions
-from .types.initiate_web_call_calls_response import InitiateWebCallCallsResponse
+from ..types.call_initiated_response import CallInitiatedResponse
 from ..core.serialization import convert_and_respect_annotation_metadata
 from ..core.pydantic_utilities import parse_obj_as
+from ..errors.bad_request_error import BadRequestError
 from ..errors.unauthorized_error import UnauthorizedError
+from ..types.unauthorized_error_body import UnauthorizedErrorBody
+from ..errors.payment_required_error import PaymentRequiredError
 from ..errors.not_found_error import NotFoundError
+from ..errors.unprocessable_entity_error import UnprocessableEntityError
+from ..errors.too_many_requests_error import TooManyRequestsError
 from json.decoder import JSONDecodeError
 from ..core.api_error import ApiError
-from .types.initiate_phone_call_calls_response import InitiatePhoneCallCallsResponse
-from ..errors.bad_request_error import BadRequestError
 from .types.list_calls_request_status import ListCallsRequestStatus
+import datetime as dt
+from ..types.call_list_response import CallListResponse
+from ..core.datetime_utils import serialize_datetime
+from ..types.call_detail_response import CallDetailResponse
 from ..core.jsonable_encoder import jsonable_encoder
 from ..core.client_wrapper import AsyncClientWrapper
 
@@ -28,46 +37,61 @@ class CallsClient:
     def initiate_web_call(
         self,
         *,
-        agent_id: str,
+        agent_id: typing.Optional[str] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
+        mode: typing.Optional[InitiateWebCallCallsRequestMode] = OMIT,
+        avatar: typing.Optional[InitiateWebCallCallsRequestAvatar] = OMIT,
         metadata: typing.Optional[InitiateWebCallCallsRequestMetadata] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> InitiateWebCallCallsResponse:
+    ) -> CallInitiatedResponse:
         """
-        Start a web-based voice call with an AI agent
+        Start a web-based voice call with an AI agent. Public keys (`pk_live_...`) may call this endpoint;
+        a public key with an origin allow-list is rejected with 401 `Origin not allowed for this API key`
+        when the request does not come from one of those origins.
 
         Parameters
         ----------
-        agent_id : str
-            UUID of the agent to use for the call
+        agent_id : typing.Optional[str]
+            UUID of the agent to use for the call. Mutually exclusive with teamId.
+
+        team_id : typing.Optional[str]
+            UUID of the team to use for the call (squad-style multi-agent handoff). Mutually exclusive with agentId.
+
+        mode : typing.Optional[InitiateWebCallCallsRequestMode]
+            Defaults to audio. Avatar requires an owned ready version and enabled GPU integration.
+
+        avatar : typing.Optional[InitiateWebCallCallsRequestAvatar]
 
         metadata : typing.Optional[InitiateWebCallCallsRequestMetadata]
-            Optional metadata for the call
+            Overrides of the agent for this call only. Omitted keys keep the agent's values; the agent itself is not changed.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        InitiateWebCallCallsResponse
-            Web call initiated successfully
+        CallInitiatedResponse
+            Web call initiated. Connect to `roomUrl` with `roomToken` from the browser.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
-        client.calls.initiate_web_call(
-            agent_id="agent_id",
-        )
+        client.calls.initiate_web_call()
         """
         _response = self._client_wrapper.httpx_client.request(
             "v1/calls/web-call",
             method="POST",
             json={
-                "agent_id": agent_id,
+                "agentId": agent_id,
+                "teamId": team_id,
+                "mode": mode,
+                "avatar": convert_and_respect_annotation_metadata(
+                    object_=avatar, annotation=InitiateWebCallCallsRequestAvatar, direction="write"
+                ),
                 "metadata": convert_and_respect_annotation_metadata(
                     object_=metadata, annotation=InitiateWebCallCallsRequestMetadata, direction="write"
                 ),
@@ -78,14 +102,34 @@ class CallsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    InitiateWebCallCallsResponse,
+                    CallInitiatedResponse,
                     parse_obj_as(
-                        type_=InitiateWebCallCallsResponse,  # type: ignore
+                        type_=CallInitiatedResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -96,6 +140,26 @@ class CallsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -114,10 +178,11 @@ class CallsClient:
         *,
         from_number: str,
         to_number: str,
-        agent_id: str,
+        agent_id: typing.Optional[str] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
         dynamic_variables: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> InitiatePhoneCallCallsResponse:
+    ) -> CallInitiatedResponse:
         """
         Start an outbound phone call with an AI agent
 
@@ -129,8 +194,11 @@ class CallsClient:
         to_number : str
             Phone number to call to (E.164 format)
 
-        agent_id : str
-            ID of the agent to use for the call
+        agent_id : typing.Optional[str]
+            ID of the agent to use for the call. Mutually exclusive with teamId.
+
+        team_id : typing.Optional[str]
+            ID of the team to use for the call (squad-style multi-agent handoff). Mutually exclusive with agentId.
 
         dynamic_variables : typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]]
             Optional dynamic variables to pass to the agent (key-value pairs)
@@ -140,31 +208,30 @@ class CallsClient:
 
         Returns
         -------
-        InitiatePhoneCallCallsResponse
-            Phone call initiated successfully
+        CallInitiatedResponse
+            Phone call queued. The call is dialled asynchronously; poll `GET /v1/calls/{callId}` with `callId` or `roomName` for its status. The wallet is checked before queuing (402 below); the dispatcher re-checks it just before dialling.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.calls.initiate_phone_call(
-            from_number="+448450950002",
-            to_number="+14157774444",
-            agent_id="123e4567-e89b-12d3-a456-426614174000",
+            from_number="+14157774444",
+            to_number="+15551234567",
         )
         """
         _response = self._client_wrapper.httpx_client.request(
             "v1/calls/phone-call",
             method="POST",
             json={
-                "from_number": from_number,
-                "to_number": to_number,
-                "agent_id": agent_id,
-                "dynamic_variables": dynamic_variables,
+                "fromNumber": from_number,
+                "toNumber": to_number,
+                "agentId": agent_id,
+                "teamId": team_id,
+                "dynamicVariables": dynamic_variables,
             },
             request_options=request_options,
             omit=OMIT,
@@ -172,9 +239,9 @@ class CallsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    InitiatePhoneCallCallsResponse,
+                    CallInitiatedResponse,
                     parse_obj_as(
-                        type_=InitiatePhoneCallCallsResponse,  # type: ignore
+                        type_=CallInitiatedResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -191,6 +258,16 @@ class CallsClient:
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
+                    typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
                             type_=typing.Optional[typing.Any],  # type: ignore
@@ -200,6 +277,26 @@ class CallsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -217,33 +314,53 @@ class CallsClient:
         self,
         *,
         status: typing.Optional[ListCallsRequestStatus] = None,
+        agent_id: typing.Optional[str] = None,
+        call_id: typing.Optional[str] = None,
+        start_date: typing.Optional[dt.datetime] = None,
+        end_date: typing.Optional[dt.datetime] = None,
         limit: typing.Optional[int] = None,
+        page: typing.Optional[int] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> None:
+    ) -> CallListResponse:
         """
-        Get all calls for the authenticated user
+        Get all calls for the authenticated organization, newest first.
 
         Parameters
         ----------
         status : typing.Optional[ListCallsRequestStatus]
             Filter calls by their specific lifecycle status. Useful for polling active calls.
 
+        agent_id : typing.Optional[str]
+            Only calls handled by this agent.
+
+        call_id : typing.Optional[str]
+            Only calls whose `call_id` contains this text.
+
+        start_date : typing.Optional[dt.datetime]
+            Only calls created at or after this instant.
+
+        end_date : typing.Optional[dt.datetime]
+            Only calls created at or before this instant.
+
         limit : typing.Optional[int]
             Maximum number of calls to return for pagination purposes.
+
+        page : typing.Optional[int]
+            1-based page number; the response's `skip` equals `(page - 1) * limit`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        CallListResponse
+            A paginated list of calls matching the criteria retrieved successfully.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.calls.list()
@@ -253,15 +370,36 @@ class CallsClient:
             method="GET",
             params={
                 "status": status,
+                "agentId": agent_id,
+                "callId": call_id,
+                "startDate": serialize_datetime(start_date) if start_date is not None else None,
+                "endDate": serialize_datetime(end_date) if end_date is not None else None,
                 "limit": limit,
+                "page": page,
             },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    CallListResponse,
+                    parse_obj_as(
+                        type_=CallListResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -275,28 +413,28 @@ class CallsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def get(self, call_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    def get(self, call_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> CallDetailResponse:
         """
         Retrieve detailed information about a specific call
 
         Parameters
         ----------
         call_id : str
-            Call ID
+            Either the `callId` or the `roomName` returned when the call was created (`roomName` is also the `call_id` of `GET /v1/calls`), e.g. `9d2e4f608a7b4c1db3e56f0a1c2d3e4f` or `outbound_call_9d2e4f608a7b4c1db3e56f0a1c2d3e4f`. The record's database id is accepted too.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        CallDetailResponse
+            Call details retrieved successfully
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.calls.get(
@@ -310,9 +448,25 @@ class CallsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    CallDetailResponse,
+                    parse_obj_as(
+                        type_=CallDetailResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -321,8 +475,8 @@ class CallsClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -344,28 +498,41 @@ class AsyncCallsClient:
     async def initiate_web_call(
         self,
         *,
-        agent_id: str,
+        agent_id: typing.Optional[str] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
+        mode: typing.Optional[InitiateWebCallCallsRequestMode] = OMIT,
+        avatar: typing.Optional[InitiateWebCallCallsRequestAvatar] = OMIT,
         metadata: typing.Optional[InitiateWebCallCallsRequestMetadata] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> InitiateWebCallCallsResponse:
+    ) -> CallInitiatedResponse:
         """
-        Start a web-based voice call with an AI agent
+        Start a web-based voice call with an AI agent. Public keys (`pk_live_...`) may call this endpoint;
+        a public key with an origin allow-list is rejected with 401 `Origin not allowed for this API key`
+        when the request does not come from one of those origins.
 
         Parameters
         ----------
-        agent_id : str
-            UUID of the agent to use for the call
+        agent_id : typing.Optional[str]
+            UUID of the agent to use for the call. Mutually exclusive with teamId.
+
+        team_id : typing.Optional[str]
+            UUID of the team to use for the call (squad-style multi-agent handoff). Mutually exclusive with agentId.
+
+        mode : typing.Optional[InitiateWebCallCallsRequestMode]
+            Defaults to audio. Avatar requires an owned ready version and enabled GPU integration.
+
+        avatar : typing.Optional[InitiateWebCallCallsRequestAvatar]
 
         metadata : typing.Optional[InitiateWebCallCallsRequestMetadata]
-            Optional metadata for the call
+            Overrides of the agent for this call only. Omitted keys keep the agent's values; the agent itself is not changed.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        InitiateWebCallCallsResponse
-            Web call initiated successfully
+        CallInitiatedResponse
+            Web call initiated. Connect to `roomUrl` with `roomToken` from the browser.
 
         Examples
         --------
@@ -374,15 +541,12 @@ class AsyncCallsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
 
         async def main() -> None:
-            await client.calls.initiate_web_call(
-                agent_id="agent_id",
-            )
+            await client.calls.initiate_web_call()
 
 
         asyncio.run(main())
@@ -391,7 +555,12 @@ class AsyncCallsClient:
             "v1/calls/web-call",
             method="POST",
             json={
-                "agent_id": agent_id,
+                "agentId": agent_id,
+                "teamId": team_id,
+                "mode": mode,
+                "avatar": convert_and_respect_annotation_metadata(
+                    object_=avatar, annotation=InitiateWebCallCallsRequestAvatar, direction="write"
+                ),
                 "metadata": convert_and_respect_annotation_metadata(
                     object_=metadata, annotation=InitiateWebCallCallsRequestMetadata, direction="write"
                 ),
@@ -402,14 +571,34 @@ class AsyncCallsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    InitiateWebCallCallsResponse,
+                    CallInitiatedResponse,
                     parse_obj_as(
-                        type_=InitiateWebCallCallsResponse,  # type: ignore
+                        type_=CallInitiatedResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -420,6 +609,26 @@ class AsyncCallsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -438,10 +647,11 @@ class AsyncCallsClient:
         *,
         from_number: str,
         to_number: str,
-        agent_id: str,
+        agent_id: typing.Optional[str] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
         dynamic_variables: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> InitiatePhoneCallCallsResponse:
+    ) -> CallInitiatedResponse:
         """
         Start an outbound phone call with an AI agent
 
@@ -453,8 +663,11 @@ class AsyncCallsClient:
         to_number : str
             Phone number to call to (E.164 format)
 
-        agent_id : str
-            ID of the agent to use for the call
+        agent_id : typing.Optional[str]
+            ID of the agent to use for the call. Mutually exclusive with teamId.
+
+        team_id : typing.Optional[str]
+            ID of the team to use for the call (squad-style multi-agent handoff). Mutually exclusive with agentId.
 
         dynamic_variables : typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]]
             Optional dynamic variables to pass to the agent (key-value pairs)
@@ -464,8 +677,8 @@ class AsyncCallsClient:
 
         Returns
         -------
-        InitiatePhoneCallCallsResponse
-            Phone call initiated successfully
+        CallInitiatedResponse
+            Phone call queued. The call is dialled asynchronously; poll `GET /v1/calls/{callId}` with `callId` or `roomName` for its status. The wallet is checked before queuing (402 below); the dispatcher re-checks it just before dialling.
 
         Examples
         --------
@@ -474,16 +687,14 @@ class AsyncCallsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
 
         async def main() -> None:
             await client.calls.initiate_phone_call(
-                from_number="+448450950002",
-                to_number="+14157774444",
-                agent_id="123e4567-e89b-12d3-a456-426614174000",
+                from_number="+14157774444",
+                to_number="+15551234567",
             )
 
 
@@ -493,10 +704,11 @@ class AsyncCallsClient:
             "v1/calls/phone-call",
             method="POST",
             json={
-                "from_number": from_number,
-                "to_number": to_number,
-                "agent_id": agent_id,
-                "dynamic_variables": dynamic_variables,
+                "fromNumber": from_number,
+                "toNumber": to_number,
+                "agentId": agent_id,
+                "teamId": team_id,
+                "dynamicVariables": dynamic_variables,
             },
             request_options=request_options,
             omit=OMIT,
@@ -504,9 +716,9 @@ class AsyncCallsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    InitiatePhoneCallCallsResponse,
+                    CallInitiatedResponse,
                     parse_obj_as(
-                        type_=InitiatePhoneCallCallsResponse,  # type: ignore
+                        type_=CallInitiatedResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -522,6 +734,16 @@ class AsyncCallsClient:
                 )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -540,6 +762,26 @@ class AsyncCallsClient:
                         ),
                     )
                 )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
@@ -549,26 +791,47 @@ class AsyncCallsClient:
         self,
         *,
         status: typing.Optional[ListCallsRequestStatus] = None,
+        agent_id: typing.Optional[str] = None,
+        call_id: typing.Optional[str] = None,
+        start_date: typing.Optional[dt.datetime] = None,
+        end_date: typing.Optional[dt.datetime] = None,
         limit: typing.Optional[int] = None,
+        page: typing.Optional[int] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> None:
+    ) -> CallListResponse:
         """
-        Get all calls for the authenticated user
+        Get all calls for the authenticated organization, newest first.
 
         Parameters
         ----------
         status : typing.Optional[ListCallsRequestStatus]
             Filter calls by their specific lifecycle status. Useful for polling active calls.
 
+        agent_id : typing.Optional[str]
+            Only calls handled by this agent.
+
+        call_id : typing.Optional[str]
+            Only calls whose `call_id` contains this text.
+
+        start_date : typing.Optional[dt.datetime]
+            Only calls created at or after this instant.
+
+        end_date : typing.Optional[dt.datetime]
+            Only calls created at or before this instant.
+
         limit : typing.Optional[int]
             Maximum number of calls to return for pagination purposes.
+
+        page : typing.Optional[int]
+            1-based page number; the response's `skip` equals `(page - 1) * limit`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        CallListResponse
+            A paginated list of calls matching the criteria retrieved successfully.
 
         Examples
         --------
@@ -577,7 +840,6 @@ class AsyncCallsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -593,15 +855,36 @@ class AsyncCallsClient:
             method="GET",
             params={
                 "status": status,
+                "agentId": agent_id,
+                "callId": call_id,
+                "startDate": serialize_datetime(start_date) if start_date is not None else None,
+                "endDate": serialize_datetime(end_date) if end_date is not None else None,
                 "limit": limit,
+                "page": page,
             },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    CallListResponse,
+                    parse_obj_as(
+                        type_=CallListResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -615,21 +898,22 @@ class AsyncCallsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def get(self, call_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    async def get(self, call_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> CallDetailResponse:
         """
         Retrieve detailed information about a specific call
 
         Parameters
         ----------
         call_id : str
-            Call ID
+            Either the `callId` or the `roomName` returned when the call was created (`roomName` is also the `call_id` of `GET /v1/calls`), e.g. `9d2e4f608a7b4c1db3e56f0a1c2d3e4f` or `outbound_call_9d2e4f608a7b4c1db3e56f0a1c2d3e4f`. The record's database id is accepted too.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        CallDetailResponse
+            Call details retrieved successfully
 
         Examples
         --------
@@ -638,7 +922,6 @@ class AsyncCallsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -658,9 +941,25 @@ class AsyncCallsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    CallDetailResponse,
+                    parse_obj_as(
+                        type_=CallDetailResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -669,8 +968,8 @@ class AsyncCallsClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(

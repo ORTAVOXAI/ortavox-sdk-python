@@ -2,21 +2,24 @@
 
 import typing
 from ..core.client_wrapper import SyncClientWrapper
-from .types.list_tools_request_type import ListToolsRequestType
 from ..core.request_options import RequestOptions
-from .types.list_tools_response import ListToolsResponse
+from ..types.tool_list_response import ToolListResponse
 from ..core.pydantic_utilities import parse_obj_as
+from ..errors.unauthorized_error import UnauthorizedError
+from ..types.unauthorized_error_body import UnauthorizedErrorBody
+from ..errors.too_many_requests_error import TooManyRequestsError
 from json.decoder import JSONDecodeError
 from ..core.api_error import ApiError
 from .types.create_tool_type import CreateToolType
 from .types.create_tool_method import CreateToolMethod
 from .types.create_tool_parameters import CreateToolParameters
-from ..types.tool_response import ToolResponse
+from ..types.tool_detail_response import ToolDetailResponse
 from ..core.serialization import convert_and_respect_annotation_metadata
 from ..errors.bad_request_error import BadRequestError
 from ..core.jsonable_encoder import jsonable_encoder
 from ..errors.not_found_error import NotFoundError
 from .types.update_tool_method import UpdateToolMethod
+from ..types.tool_delete_response import ToolDeleteResponse
 from ..core.client_wrapper import AsyncClientWrapper
 
 # this is used as the default value for optional parameters
@@ -28,25 +31,22 @@ class ToolsClient:
         self._client_wrapper = client_wrapper
 
     def list(
-        self,
-        *,
-        type: typing.Optional[ListToolsRequestType] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> ListToolsResponse:
+        self, *, type: typing.Optional[str] = None, request_options: typing.Optional[RequestOptions] = None
+    ) -> ToolListResponse:
         """
         List all tools (end_call and api) for the organization
 
         Parameters
         ----------
-        type : typing.Optional[ListToolsRequestType]
-            Filter by tool type
+        type : typing.Optional[str]
+            Return only tools whose stored type equals this value (for example `api`, `end_call`, `transfer_call`, `voicemail_detection`, `standard_api_request`).
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        ListToolsResponse
+        ToolListResponse
             List of tools
 
         Examples
@@ -54,7 +54,6 @@ class ToolsClient:
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.tools.list()
@@ -70,11 +69,31 @@ class ToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ListToolsResponse,
+                    ToolListResponse,
                     parse_obj_as(
-                        type_=ListToolsResponse,  # type: ignore
+                        type_=ToolListResponse,  # type: ignore
                         object_=_response.json(),
                     ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
                 )
             _response_json = _response.json()
         except JSONDecodeError:
@@ -86,13 +105,16 @@ class ToolsClient:
         *,
         name: str,
         type: CreateToolType,
+        goodbye_message: typing.Optional[str] = OMIT,
+        configuration: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
+        template_id: typing.Optional[str] = OMIT,
         description: typing.Optional[str] = OMIT,
         url: typing.Optional[str] = OMIT,
         method: typing.Optional[CreateToolMethod] = OMIT,
         headers: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         parameters: typing.Optional[CreateToolParameters] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> ToolResponse:
+    ) -> ToolDetailResponse:
         """
         Create an end_call or API tool for agents to use
 
@@ -102,19 +124,28 @@ class ToolsClient:
             Tool name
 
         type : CreateToolType
-            Tool type
+            Tool type. `api` and `standard_api_request` call your HTTP endpoint (url, method, headers, parameters). `end_call`, `transfer_call` and `voicemailDetection` are built-in call tools configured through `configuration`. Google types need a connected Google integration.
+
+        goodbye_message : typing.Optional[str]
+            end_call only: what the agent says before hanging up.
+
+        configuration : typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]]
+            Type-specific settings. transfer_call: `destinationNumber` (E.164, required), `transferMessage`, `transferType` (`cold` | `warm`), `playDialtone`. voicemailDetection: `action` (`hang_up` | `leave_message`), `message`.
+
+        template_id : typing.Optional[str]
+            Optional id of a tool template to start from; template fields are merged under the body.
 
         description : typing.Optional[str]
             Tool description (optional, auto-generated if not provided)
 
         url : typing.Optional[str]
-            API endpoint URL (required for api type)
+            API endpoint URL (required for api / standard_api_request). May contain `{{param}}` placeholders filled from `parameters`.
 
         method : typing.Optional[CreateToolMethod]
-            HTTP method (required for api type)
+            HTTP method (required for api / standard_api_request)
 
         headers : typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]]
-            HTTP headers for api type
+            HTTP headers sent with every call for api / standard_api_request. Values are stored as given; reads return them masked.
 
         parameters : typing.Optional[CreateToolParameters]
             JSON Schema for tool parameters
@@ -124,20 +155,19 @@ class ToolsClient:
 
         Returns
         -------
-        ToolResponse
-            Tool created successfully
+        ToolDetailResponse
+            Tool created. `tool.type` and `tool.metadata` are included here only; the top-level `metadata` is not.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.tools.create(
             name="API request",
-            type="end_call",
+            type="api",
         )
         """
         _response = self._client_wrapper.httpx_client.request(
@@ -146,6 +176,9 @@ class ToolsClient:
             json={
                 "name": name,
                 "type": type,
+                "goodbyeMessage": goodbye_message,
+                "configuration": configuration,
+                "templateId": template_id,
                 "description": description,
                 "url": url,
                 "method": method,
@@ -160,9 +193,9 @@ class ToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ToolResponse,
+                    ToolDetailResponse,
                     parse_obj_as(
-                        type_=ToolResponse,  # type: ignore
+                        type_=ToolDetailResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -176,12 +209,32 @@ class ToolsClient:
                         ),
                     )
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def get(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> ToolResponse:
+    def get(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> ToolDetailResponse:
         """
         Get details of a specific tool by ID
 
@@ -195,7 +248,7 @@ class ToolsClient:
 
         Returns
         -------
-        ToolResponse
+        ToolDetailResponse
             Tool details
 
         Examples
@@ -203,7 +256,6 @@ class ToolsClient:
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.tools.get(
@@ -218,14 +270,34 @@ class ToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ToolResponse,
+                    ToolDetailResponse,
                     parse_obj_as(
-                        type_=ToolResponse,  # type: ignore
+                        type_=ToolDetailResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -251,9 +323,9 @@ class ToolsClient:
         headers: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         parameters: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> ToolResponse:
+    ) -> ToolDetailResponse:
         """
-        Update a custom tool (cannot update default tools)
+        Update a tool. Only the provided fields change.
 
         Parameters
         ----------
@@ -279,7 +351,7 @@ class ToolsClient:
 
         Returns
         -------
-        ToolResponse
+        ToolDetailResponse
             Tool updated successfully
 
         Examples
@@ -287,7 +359,6 @@ class ToolsClient:
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.tools.update(
@@ -300,7 +371,7 @@ class ToolsClient:
             json={
                 "name": name,
                 "description": description,
-                "goodbye_message": goodbye_message,
+                "goodbyeMessage": goodbye_message,
                 "url": url,
                 "method": method,
                 "headers": headers,
@@ -312,14 +383,24 @@ class ToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ToolResponse,
+                    ToolDetailResponse,
                     parse_obj_as(
-                        type_=ToolResponse,  # type: ignore
+                        type_=ToolDetailResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
-            if _response.status_code == 400:
-                raise BadRequestError(
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -328,8 +409,8 @@ class ToolsClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -343,9 +424,9 @@ class ToolsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def delete(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    def delete(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> ToolDeleteResponse:
         """
-        Delete a custom tool (cannot delete default tools)
+        Delete a tool. Agents that referenced it lose the link.
 
         Parameters
         ----------
@@ -357,14 +438,14 @@ class ToolsClient:
 
         Returns
         -------
-        None
+        ToolDeleteResponse
+            Tool deleted successfully
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.tools.delete(
@@ -378,9 +459,25 @@ class ToolsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
-            if _response.status_code == 400:
-                raise BadRequestError(
+                return typing.cast(
+                    ToolDeleteResponse,
+                    parse_obj_as(
+                        type_=ToolDeleteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -389,8 +486,8 @@ class ToolsClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -410,25 +507,22 @@ class AsyncToolsClient:
         self._client_wrapper = client_wrapper
 
     async def list(
-        self,
-        *,
-        type: typing.Optional[ListToolsRequestType] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> ListToolsResponse:
+        self, *, type: typing.Optional[str] = None, request_options: typing.Optional[RequestOptions] = None
+    ) -> ToolListResponse:
         """
         List all tools (end_call and api) for the organization
 
         Parameters
         ----------
-        type : typing.Optional[ListToolsRequestType]
-            Filter by tool type
+        type : typing.Optional[str]
+            Return only tools whose stored type equals this value (for example `api`, `end_call`, `transfer_call`, `voicemail_detection`, `standard_api_request`).
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        ListToolsResponse
+        ToolListResponse
             List of tools
 
         Examples
@@ -438,7 +532,6 @@ class AsyncToolsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -460,11 +553,31 @@ class AsyncToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ListToolsResponse,
+                    ToolListResponse,
                     parse_obj_as(
-                        type_=ListToolsResponse,  # type: ignore
+                        type_=ToolListResponse,  # type: ignore
                         object_=_response.json(),
                     ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
                 )
             _response_json = _response.json()
         except JSONDecodeError:
@@ -476,13 +589,16 @@ class AsyncToolsClient:
         *,
         name: str,
         type: CreateToolType,
+        goodbye_message: typing.Optional[str] = OMIT,
+        configuration: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
+        template_id: typing.Optional[str] = OMIT,
         description: typing.Optional[str] = OMIT,
         url: typing.Optional[str] = OMIT,
         method: typing.Optional[CreateToolMethod] = OMIT,
         headers: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         parameters: typing.Optional[CreateToolParameters] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> ToolResponse:
+    ) -> ToolDetailResponse:
         """
         Create an end_call or API tool for agents to use
 
@@ -492,19 +608,28 @@ class AsyncToolsClient:
             Tool name
 
         type : CreateToolType
-            Tool type
+            Tool type. `api` and `standard_api_request` call your HTTP endpoint (url, method, headers, parameters). `end_call`, `transfer_call` and `voicemailDetection` are built-in call tools configured through `configuration`. Google types need a connected Google integration.
+
+        goodbye_message : typing.Optional[str]
+            end_call only: what the agent says before hanging up.
+
+        configuration : typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]]
+            Type-specific settings. transfer_call: `destinationNumber` (E.164, required), `transferMessage`, `transferType` (`cold` | `warm`), `playDialtone`. voicemailDetection: `action` (`hang_up` | `leave_message`), `message`.
+
+        template_id : typing.Optional[str]
+            Optional id of a tool template to start from; template fields are merged under the body.
 
         description : typing.Optional[str]
             Tool description (optional, auto-generated if not provided)
 
         url : typing.Optional[str]
-            API endpoint URL (required for api type)
+            API endpoint URL (required for api / standard_api_request). May contain `{{param}}` placeholders filled from `parameters`.
 
         method : typing.Optional[CreateToolMethod]
-            HTTP method (required for api type)
+            HTTP method (required for api / standard_api_request)
 
         headers : typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]]
-            HTTP headers for api type
+            HTTP headers sent with every call for api / standard_api_request. Values are stored as given; reads return them masked.
 
         parameters : typing.Optional[CreateToolParameters]
             JSON Schema for tool parameters
@@ -514,8 +639,8 @@ class AsyncToolsClient:
 
         Returns
         -------
-        ToolResponse
-            Tool created successfully
+        ToolDetailResponse
+            Tool created. `tool.type` and `tool.metadata` are included here only; the top-level `metadata` is not.
 
         Examples
         --------
@@ -524,7 +649,6 @@ class AsyncToolsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -532,7 +656,7 @@ class AsyncToolsClient:
         async def main() -> None:
             await client.tools.create(
                 name="API request",
-                type="end_call",
+                type="api",
             )
 
 
@@ -544,6 +668,9 @@ class AsyncToolsClient:
             json={
                 "name": name,
                 "type": type,
+                "goodbyeMessage": goodbye_message,
+                "configuration": configuration,
+                "templateId": template_id,
                 "description": description,
                 "url": url,
                 "method": method,
@@ -558,9 +685,9 @@ class AsyncToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ToolResponse,
+                    ToolDetailResponse,
                     parse_obj_as(
-                        type_=ToolResponse,  # type: ignore
+                        type_=ToolDetailResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -574,12 +701,32 @@ class AsyncToolsClient:
                         ),
                     )
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def get(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> ToolResponse:
+    async def get(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> ToolDetailResponse:
         """
         Get details of a specific tool by ID
 
@@ -593,7 +740,7 @@ class AsyncToolsClient:
 
         Returns
         -------
-        ToolResponse
+        ToolDetailResponse
             Tool details
 
         Examples
@@ -603,7 +750,6 @@ class AsyncToolsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -624,14 +770,34 @@ class AsyncToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ToolResponse,
+                    ToolDetailResponse,
                     parse_obj_as(
-                        type_=ToolResponse,  # type: ignore
+                        type_=ToolDetailResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -657,9 +823,9 @@ class AsyncToolsClient:
         headers: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         parameters: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> ToolResponse:
+    ) -> ToolDetailResponse:
         """
-        Update a custom tool (cannot update default tools)
+        Update a tool. Only the provided fields change.
 
         Parameters
         ----------
@@ -685,7 +851,7 @@ class AsyncToolsClient:
 
         Returns
         -------
-        ToolResponse
+        ToolDetailResponse
             Tool updated successfully
 
         Examples
@@ -695,7 +861,6 @@ class AsyncToolsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -714,7 +879,7 @@ class AsyncToolsClient:
             json={
                 "name": name,
                 "description": description,
-                "goodbye_message": goodbye_message,
+                "goodbyeMessage": goodbye_message,
                 "url": url,
                 "method": method,
                 "headers": headers,
@@ -726,18 +891,18 @@ class AsyncToolsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    ToolResponse,
+                    ToolDetailResponse,
                     parse_obj_as(
-                        type_=ToolResponse,  # type: ignore
+                        type_=ToolDetailResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
-            if _response.status_code == 400:
-                raise BadRequestError(
+            if _response.status_code == 401:
+                raise UnauthorizedError(
                     typing.cast(
-                        typing.Optional[typing.Any],
+                        UnauthorizedErrorBody,
                         parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
+                            type_=UnauthorizedErrorBody,  # type: ignore
                             object_=_response.json(),
                         ),
                     )
@@ -752,14 +917,24 @@ class AsyncToolsClient:
                         ),
                     )
                 )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def delete(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    async def delete(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> ToolDeleteResponse:
         """
-        Delete a custom tool (cannot delete default tools)
+        Delete a tool. Agents that referenced it lose the link.
 
         Parameters
         ----------
@@ -771,7 +946,8 @@ class AsyncToolsClient:
 
         Returns
         -------
-        None
+        ToolDeleteResponse
+            Tool deleted successfully
 
         Examples
         --------
@@ -780,7 +956,6 @@ class AsyncToolsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -800,9 +975,25 @@ class AsyncToolsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
-            if _response.status_code == 400:
-                raise BadRequestError(
+                return typing.cast(
+                    ToolDeleteResponse,
+                    parse_obj_as(
+                        type_=ToolDeleteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -811,8 +1002,8 @@ class AsyncToolsClient:
                         ),
                     )
                 )
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(

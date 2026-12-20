@@ -2,16 +2,33 @@
 
 from ..core.pydantic_utilities import UniversalBaseModel
 import typing
+import pydantic
 import typing_extensions
 from ..core.serialization import FieldMetadata
 from ..core.pydantic_utilities import IS_PYDANTIC_V2
-import pydantic
 
 
 class ValidationError(UniversalBaseModel):
-    message: typing.Optional[typing.List[str]] = None
-    error: typing.Optional[str] = None
-    status_code: typing_extensions.Annotated[typing.Optional[float], FieldMetadata(alias="statusCode")] = None
+    """
+    Returned when the request body fails schema validation (routes that use the validateRequest middleware).
+    """
+
+    message: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    """
+    One entry per failed field, as `path: reason`.
+    """
+
+    error: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    HTTP reason phrase.
+    """
+
+    status_code: typing_extensions.Annotated[typing.Optional[float], FieldMetadata(alias="statusCode")] = (
+        pydantic.Field(default=None)
+    )
+    """
+    HTTP status code, repeated in the body.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

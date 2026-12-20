@@ -3,18 +3,27 @@
 import typing
 from ..core.client_wrapper import SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.agent_list_response import AgentListResponse
+from ..core.pydantic_utilities import parse_obj_as
+from ..errors.unauthorized_error import UnauthorizedError
+from ..types.unauthorized_error_body import UnauthorizedErrorBody
+from ..errors.too_many_requests_error import TooManyRequestsError
 from json.decoder import JSONDecodeError
 from ..core.api_error import ApiError
-from ..types.create_agent_transcriber import CreateAgentTranscriber
-from ..types.create_agent_model import CreateAgentModel
-from ..types.create_agent_voice import CreateAgentVoice
-from ..types.agent_response import AgentResponse
+from .types.create_agent_transcriber import CreateAgentTranscriber
+from .types.create_agent_model import CreateAgentModel
+from .types.create_agent_voice import CreateAgentVoice
+from ..types.agent_create_response import AgentCreateResponse
 from ..core.serialization import convert_and_respect_annotation_metadata
-from ..core.pydantic_utilities import parse_obj_as
 from ..errors.bad_request_error import BadRequestError
-from ..errors.unauthorized_error import UnauthorizedError
+from ..types.agent_response import AgentResponse
 from ..core.jsonable_encoder import jsonable_encoder
 from ..errors.not_found_error import NotFoundError
+from ..types.agent_delete_response import AgentDeleteResponse
+from .types.update_agent_transcriber import UpdateAgentTranscriber
+from .types.update_agent_model import UpdateAgentModel
+from .types.update_agent_voice import UpdateAgentVoice
+from ..types.agent_update_response import AgentUpdateResponse
 from ..core.client_wrapper import AsyncClientWrapper
 
 # this is used as the default value for optional parameters
@@ -25,30 +34,25 @@ class AgentsClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    def list(
-        self, *, limit: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
-    ) -> None:
+    def list(self, *, request_options: typing.Optional[RequestOptions] = None) -> AgentListResponse:
         """
-        Retrieve a paginated list of all AI voice agents configured for the authenticated organization.
+        Retrieve every AI voice agent configured for the authenticated organization, newest first. The list is not paginated.
 
         Parameters
         ----------
-        limit : typing.Optional[int]
-            Maximum number of agents to return per page.
-
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        AgentListResponse
+            A collection of agents retrieved successfully.
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.agents.list()
@@ -56,14 +60,37 @@ class AgentsClient:
         _response = self._client_wrapper.httpx_client.request(
             "v1/agents",
             method="GET",
-            params={
-                "limit": limit,
-            },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    AgentListResponse,
+                    parse_obj_as(
+                        type_=AgentListResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
@@ -78,9 +105,9 @@ class AgentsClient:
         voice: CreateAgentVoice,
         max_call_duration: typing.Optional[float] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> AgentResponse:
+    ) -> AgentCreateResponse:
         """
-        Create a new AI agent with specified configuration. Requires authentication via Clerk JWT or API key.
+        Create a new AI agent with specified configuration. Requires authentication via session token or API key.
 
         Parameters
         ----------
@@ -100,20 +127,19 @@ class AgentsClient:
 
         Returns
         -------
-        AgentResponse
-            Agent created successfully
+        AgentCreateResponse
+            Agent created. The body carries the new id and timestamps only.
 
         Examples
         --------
-        from ortavox import (
+        from ortavox import OrtaVox
+        from ortavox.agents import (
             CreateAgentModel,
             CreateAgentTranscriber,
             CreateAgentVoice,
-            OrtaVox,
         )
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.agents.create(
@@ -151,7 +177,7 @@ class AgentsClient:
                 "voice": convert_and_respect_annotation_metadata(
                     object_=voice, annotation=CreateAgentVoice, direction="write"
                 ),
-                "max_call_duration": max_call_duration,
+                "maxCallDuration": max_call_duration,
             },
             request_options=request_options,
             omit=OMIT,
@@ -159,9 +185,9 @@ class AgentsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    AgentResponse,
+                    AgentCreateResponse,
                     parse_obj_as(
-                        type_=AgentResponse,  # type: ignore
+                        type_=AgentCreateResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -178,6 +204,16 @@ class AgentsClient:
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
                             type_=typing.Optional[typing.Any],  # type: ignore
@@ -190,7 +226,7 @@ class AgentsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def get(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    def get(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> AgentResponse:
         """
         Retrieve a specific agent
 
@@ -204,14 +240,14 @@ class AgentsClient:
 
         Returns
         -------
-        None
+        AgentResponse
+            Agent retrieved successfully
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.agents.get(
@@ -225,9 +261,35 @@ class AgentsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    AgentResponse,
+                    parse_obj_as(
+                        type_=AgentResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -241,27 +303,28 @@ class AgentsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    def delete(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    def delete(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> AgentDeleteResponse:
         """
         Delete an agent by ID
 
         Parameters
         ----------
         agent_id : str
+            Agent ID
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        AgentDeleteResponse
+            Agent deleted successfully
 
         Examples
         --------
         from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.agents.delete(
@@ -275,7 +338,43 @@ class AgentsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    AgentDeleteResponse,
+                    parse_obj_as(
+                        type_=AgentDeleteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
@@ -285,13 +384,13 @@ class AgentsClient:
         self,
         agent_id: str,
         *,
-        name: str,
-        transcriber: CreateAgentTranscriber,
-        model: CreateAgentModel,
-        voice: CreateAgentVoice,
+        name: typing.Optional[str] = OMIT,
+        transcriber: typing.Optional[UpdateAgentTranscriber] = OMIT,
+        model: typing.Optional[UpdateAgentModel] = OMIT,
+        voice: typing.Optional[UpdateAgentVoice] = OMIT,
         max_call_duration: typing.Optional[float] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> None:
+    ) -> AgentUpdateResponse:
         """
         Partially update agent configuration. Only provided fields will be updated.
 
@@ -300,14 +399,13 @@ class AgentsClient:
         agent_id : str
             Agent ID
 
-        name : str
-            Agent name
+        name : typing.Optional[str]
 
-        transcriber : CreateAgentTranscriber
+        transcriber : typing.Optional[UpdateAgentTranscriber]
 
-        model : CreateAgentModel
+        model : typing.Optional[UpdateAgentModel]
 
-        voice : CreateAgentVoice
+        voice : typing.Optional[UpdateAgentVoice]
 
         max_call_duration : typing.Optional[float]
 
@@ -316,41 +414,18 @@ class AgentsClient:
 
         Returns
         -------
-        None
+        AgentUpdateResponse
+            Agent updated. Returns the agent in the same shape as GET /v1/agents/{agentId}.
 
         Examples
         --------
-        from ortavox import (
-            CreateAgentModel,
-            CreateAgentTranscriber,
-            CreateAgentVoice,
-            OrtaVox,
-        )
+        from ortavox import OrtaVox
 
         client = OrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
         client.agents.update(
             agent_id="agentId",
-            name="Support Agent",
-            transcriber=CreateAgentTranscriber(
-                provider="deepgram",
-                model="nova-3",
-                language="en",
-            ),
-            model=CreateAgentModel(
-                provider="openai",
-                model="gpt-4o-mini",
-                system_prompt="You are a helpful AI assistant",
-                temperature=1.1,
-                max_tokens=1.1,
-            ),
-            voice=CreateAgentVoice(
-                provider="elevenlabs",
-                voice_id="dqzVFKHwZvR9YMQoFM67",
-                model="eleven_turbo_v2_5",
-            ),
         )
         """
         _response = self._client_wrapper.httpx_client.request(
@@ -359,24 +434,30 @@ class AgentsClient:
             json={
                 "name": name,
                 "transcriber": convert_and_respect_annotation_metadata(
-                    object_=transcriber, annotation=CreateAgentTranscriber, direction="write"
+                    object_=transcriber, annotation=UpdateAgentTranscriber, direction="write"
                 ),
                 "model": convert_and_respect_annotation_metadata(
-                    object_=model, annotation=CreateAgentModel, direction="write"
+                    object_=model, annotation=UpdateAgentModel, direction="write"
                 ),
                 "voice": convert_and_respect_annotation_metadata(
-                    object_=voice, annotation=CreateAgentVoice, direction="write"
+                    object_=voice, annotation=UpdateAgentVoice, direction="write"
                 ),
-                "max_call_duration": max_call_duration,
+                "maxCallDuration": max_call_duration,
             },
             request_options=request_options,
             omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
-            if _response.status_code == 401:
-                raise UnauthorizedError(
+                return typing.cast(
+                    AgentUpdateResponse,
+                    parse_obj_as(
+                        type_=AgentUpdateResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 400:
+                raise BadRequestError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -385,8 +466,28 @@ class AgentsClient:
                         ),
                     )
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -405,23 +506,19 @@ class AsyncAgentsClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    async def list(
-        self, *, limit: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
-    ) -> None:
+    async def list(self, *, request_options: typing.Optional[RequestOptions] = None) -> AgentListResponse:
         """
-        Retrieve a paginated list of all AI voice agents configured for the authenticated organization.
+        Retrieve every AI voice agent configured for the authenticated organization, newest first. The list is not paginated.
 
         Parameters
         ----------
-        limit : typing.Optional[int]
-            Maximum number of agents to return per page.
-
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        AgentListResponse
+            A collection of agents retrieved successfully.
 
         Examples
         --------
@@ -430,7 +527,6 @@ class AsyncAgentsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -444,14 +540,37 @@ class AsyncAgentsClient:
         _response = await self._client_wrapper.httpx_client.request(
             "v1/agents",
             method="GET",
-            params={
-                "limit": limit,
-            },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    AgentListResponse,
+                    parse_obj_as(
+                        type_=AgentListResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
@@ -466,9 +585,9 @@ class AsyncAgentsClient:
         voice: CreateAgentVoice,
         max_call_duration: typing.Optional[float] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> AgentResponse:
+    ) -> AgentCreateResponse:
         """
-        Create a new AI agent with specified configuration. Requires authentication via Clerk JWT or API key.
+        Create a new AI agent with specified configuration. Requires authentication via session token or API key.
 
         Parameters
         ----------
@@ -488,22 +607,21 @@ class AsyncAgentsClient:
 
         Returns
         -------
-        AgentResponse
-            Agent created successfully
+        AgentCreateResponse
+            Agent created. The body carries the new id and timestamps only.
 
         Examples
         --------
         import asyncio
 
-        from ortavox import (
-            AsyncOrtaVox,
+        from ortavox import AsyncOrtaVox
+        from ortavox.agents import (
             CreateAgentModel,
             CreateAgentTranscriber,
             CreateAgentVoice,
         )
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -547,7 +665,7 @@ class AsyncAgentsClient:
                 "voice": convert_and_respect_annotation_metadata(
                     object_=voice, annotation=CreateAgentVoice, direction="write"
                 ),
-                "max_call_duration": max_call_duration,
+                "maxCallDuration": max_call_duration,
             },
             request_options=request_options,
             omit=OMIT,
@@ -555,9 +673,9 @@ class AsyncAgentsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return typing.cast(
-                    AgentResponse,
+                    AgentCreateResponse,
                     parse_obj_as(
-                        type_=AgentResponse,  # type: ignore
+                        type_=AgentCreateResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -574,6 +692,16 @@ class AsyncAgentsClient:
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
                             type_=typing.Optional[typing.Any],  # type: ignore
@@ -586,7 +714,7 @@ class AsyncAgentsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def get(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    async def get(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> AgentResponse:
         """
         Retrieve a specific agent
 
@@ -600,7 +728,8 @@ class AsyncAgentsClient:
 
         Returns
         -------
-        None
+        AgentResponse
+            Agent retrieved successfully
 
         Examples
         --------
@@ -609,7 +738,6 @@ class AsyncAgentsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -629,9 +757,35 @@ class AsyncAgentsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    AgentResponse,
+                    parse_obj_as(
+                        type_=AgentResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -645,20 +799,24 @@ class AsyncAgentsClient:
             raise ApiError(status_code=_response.status_code, body=_response.text)
         raise ApiError(status_code=_response.status_code, body=_response_json)
 
-    async def delete(self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+    async def delete(
+        self, agent_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AgentDeleteResponse:
         """
         Delete an agent by ID
 
         Parameters
         ----------
         agent_id : str
+            Agent ID
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        None
+        AgentDeleteResponse
+            Agent deleted successfully
 
         Examples
         --------
@@ -667,7 +825,6 @@ class AsyncAgentsClient:
         from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -687,7 +844,43 @@ class AsyncAgentsClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
+                return typing.cast(
+                    AgentDeleteResponse,
+                    parse_obj_as(
+                        type_=AgentDeleteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, body=_response.text)
@@ -697,13 +890,13 @@ class AsyncAgentsClient:
         self,
         agent_id: str,
         *,
-        name: str,
-        transcriber: CreateAgentTranscriber,
-        model: CreateAgentModel,
-        voice: CreateAgentVoice,
+        name: typing.Optional[str] = OMIT,
+        transcriber: typing.Optional[UpdateAgentTranscriber] = OMIT,
+        model: typing.Optional[UpdateAgentModel] = OMIT,
+        voice: typing.Optional[UpdateAgentVoice] = OMIT,
         max_call_duration: typing.Optional[float] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> None:
+    ) -> AgentUpdateResponse:
         """
         Partially update agent configuration. Only provided fields will be updated.
 
@@ -712,14 +905,13 @@ class AsyncAgentsClient:
         agent_id : str
             Agent ID
 
-        name : str
-            Agent name
+        name : typing.Optional[str]
 
-        transcriber : CreateAgentTranscriber
+        transcriber : typing.Optional[UpdateAgentTranscriber]
 
-        model : CreateAgentModel
+        model : typing.Optional[UpdateAgentModel]
 
-        voice : CreateAgentVoice
+        voice : typing.Optional[UpdateAgentVoice]
 
         max_call_duration : typing.Optional[float]
 
@@ -728,21 +920,16 @@ class AsyncAgentsClient:
 
         Returns
         -------
-        None
+        AgentUpdateResponse
+            Agent updated. Returns the agent in the same shape as GET /v1/agents/{agentId}.
 
         Examples
         --------
         import asyncio
 
-        from ortavox import (
-            AsyncOrtaVox,
-            CreateAgentModel,
-            CreateAgentTranscriber,
-            CreateAgentVoice,
-        )
+        from ortavox import AsyncOrtaVox
 
         client = AsyncOrtaVox(
-            api_key="YOUR_API_KEY",
             token="YOUR_TOKEN",
         )
 
@@ -750,24 +937,6 @@ class AsyncAgentsClient:
         async def main() -> None:
             await client.agents.update(
                 agent_id="agentId",
-                name="Support Agent",
-                transcriber=CreateAgentTranscriber(
-                    provider="deepgram",
-                    model="nova-3",
-                    language="en",
-                ),
-                model=CreateAgentModel(
-                    provider="openai",
-                    model="gpt-4o-mini",
-                    system_prompt="You are a helpful AI assistant",
-                    temperature=1.1,
-                    max_tokens=1.1,
-                ),
-                voice=CreateAgentVoice(
-                    provider="elevenlabs",
-                    voice_id="dqzVFKHwZvR9YMQoFM67",
-                    model="eleven_turbo_v2_5",
-                ),
             )
 
 
@@ -779,24 +948,30 @@ class AsyncAgentsClient:
             json={
                 "name": name,
                 "transcriber": convert_and_respect_annotation_metadata(
-                    object_=transcriber, annotation=CreateAgentTranscriber, direction="write"
+                    object_=transcriber, annotation=UpdateAgentTranscriber, direction="write"
                 ),
                 "model": convert_and_respect_annotation_metadata(
-                    object_=model, annotation=CreateAgentModel, direction="write"
+                    object_=model, annotation=UpdateAgentModel, direction="write"
                 ),
                 "voice": convert_and_respect_annotation_metadata(
-                    object_=voice, annotation=CreateAgentVoice, direction="write"
+                    object_=voice, annotation=UpdateAgentVoice, direction="write"
                 ),
-                "max_call_duration": max_call_duration,
+                "maxCallDuration": max_call_duration,
             },
             request_options=request_options,
             omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
-                return
-            if _response.status_code == 401:
-                raise UnauthorizedError(
+                return typing.cast(
+                    AgentUpdateResponse,
+                    parse_obj_as(
+                        type_=AgentUpdateResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+            if _response.status_code == 400:
+                raise BadRequestError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(
@@ -805,8 +980,28 @@ class AsyncAgentsClient:
                         ),
                     )
                 )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    typing.cast(
+                        UnauthorizedErrorBody,
+                        parse_obj_as(
+                            type_=UnauthorizedErrorBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    )
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     typing.cast(
                         typing.Optional[typing.Any],
                         parse_obj_as(

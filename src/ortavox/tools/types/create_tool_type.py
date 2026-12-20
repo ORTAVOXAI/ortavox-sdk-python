@@ -2,4 +2,19 @@
 
 import typing
 
-CreateToolType = typing.Union[typing.Literal["end_call", "api"], typing.Any]
+CreateToolType = typing.Union[
+    typing.Literal[
+        "api",
+        "standard_api_request",
+        "end_call",
+        "transfer_call",
+        "voicemail_detection",
+        "google_sheets_row_append",
+        "google_sheets_row_read",
+        "google_sheets_row_edit",
+        "google_calendar_event_create",
+        "google_calendar_availability_check",
+        "google_calendar_events_list",
+    ],
+    typing.Any,
+]
